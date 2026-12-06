@@ -31,14 +31,16 @@ export function safeContext(context: BrelloContext): EventContext {
       ((typeof value === 'string' && value.length <= 256) ||
         (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean'))
     .slice(0, 32)) as TelemetryEvent['attributes'];
-  const logicalRequestId = text(context.logicalRequestId, 256);
+  const logicalRequestId = text(context.logicalRequestId, 128);
   const attemptIndex = count(context.attemptIndex);
   const attemptKind = context.attemptKind;
-  const validAttemptKind = attemptKind === 'primary' || attemptKind === 'retry' || attemptKind === 'fallback';
+  const validAttempt = attemptIndex !== undefined && attemptIndex <= 100 &&
+    (attemptKind === 'primary' ? attemptIndex === 1 :
+      (attemptKind === 'retry' || attemptKind === 'fallback') && attemptIndex >= 2);
   return {
     ...(logicalRequestId?.trim() && !logicalRequestId.includes('\0') ? {
       logicalRequestId,
-      ...(attemptIndex !== undefined && validAttemptKind ? { attemptIndex, attemptKind } : {}),
+      ...(validAttempt ? { attemptIndex, attemptKind } : {}),
     } : {}),
     ...(feature ? { feature } : {}),
     ...(Object.keys(endUser).length ? { endUser } : {}),

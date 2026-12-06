@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { EventContext, Provider, Status, TelemetryEvent, TokenUsage } from '../telemetry/event.js';
+import type { EndpointKind, EventContext, Provider, Status, TelemetryEvent, TokenUsage } from '../telemetry/event.js';
 import { count, object, text } from '../telemetry/metadata.js';
 import { googleEmbeddingUsage, googleGenerationUsage, googleModelId, googleServiceTier } from './google-usage.js';
-import { readUsage, type Endpoint } from './provider-usage.js';
+import { readUsage } from './provider-usage.js';
 
 export type RecordEvent = (event: TelemetryEvent) => void;
-export type ObservedEndpoint = Endpoint | 'google-generate' | 'google-embedding';
 
 /**
  * Accumulate metadata for one provider invocation. Promise handlers, stream
@@ -25,7 +24,7 @@ export class Observation {
   private serviceTier?: string;
 
   constructor(
-    readonly endpoint: ObservedEndpoint,
+    readonly endpoint: EndpointKind,
     private readonly provider: Provider,
     model: string,
     private readonly context: EventContext,
@@ -143,6 +142,7 @@ export class Observation {
       id: randomUUID(),
       type: 'llm.request',
       provider: this.provider,
+      endpointKind: this.endpoint,
       model: this.resolvedModel ?? this.requestedModel,
       ...(this.requestedModel ? { requestedModel: this.requestedModel } : {}),
       ...(this.resolvedModel ? { resolvedModel: this.resolvedModel } : {}),

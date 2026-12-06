@@ -1,5 +1,6 @@
 export type GoogleProvider = 'google_ai_studio' | 'google_vertex_ai';
 export type Provider = 'openai' | 'anthropic' | GoogleProvider;
+export type EndpointKind = 'responses' | 'chat' | 'embeddings' | 'messages' | 'google-generate' | 'google-embedding';
 export type AttemptKind = 'primary' | 'retry' | 'fallback';
 export type Status = 'success' | 'error' | 'cancelled';
 
@@ -9,7 +10,7 @@ export interface BrelloContext {
   feature?: string;
   /** Opaque ID shared by the provider calls in one application operation. */
   logicalRequestId?: string;
-  /** Zero-based position in that operation. */
+  /** One-based position in that operation, from 1 through 100. */
   attemptIndex?: number;
   attemptKind?: AttemptKind;
   attributes?: Record<string, string | number | boolean> | false;
@@ -33,6 +34,7 @@ export interface TelemetryEvent {
   occurredAt: string;
   durationMs: number;
   provider: Provider;
+  endpointKind?: EndpointKind;
   model: string;
   requestedModel?: string;
   resolvedModel?: string;

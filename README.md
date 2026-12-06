@@ -131,14 +131,14 @@ const response = await brello.withContext(
 
 ### Track fallback attempts
 
-Generate one opaque ID per application operation, including operations that succeed on the first try. Pass that ID and a zero-based index in each attempt's context.
+Generate one opaque ID per application operation, including operations that succeed on the first try. Pass that ID (up to 128 characters) and a one-based index from 1 through 100 in each attempt's context.
 
 ~~~ts
 import { randomUUID } from 'node:crypto';
 
 const logicalRequestId = randomUUID();
 const result = await brello.withContext(
-  { logicalRequestId, attemptIndex: 0, attemptKind: 'primary' },
+  { logicalRequestId, attemptIndex: 1, attemptKind: 'primary' },
   () => primary.responses.create(params),
 );
 ~~~
@@ -150,7 +150,7 @@ When your router starts another attempt, reuse the ID, increment the index, and 
 | Data | Fields |
 | --- | --- |
 | Batch | `schemaVersion`, `sdk.name`, `sdk.version`, `sdk.runtime`, and `events` |
-| Request | `id`, `type`, `occurredAt`, `durationMs`, `provider`, `model`, `status`, and optional `providerRequestId` |
+| Request | `id`, `type`, `occurredAt`, `durationMs`, `provider`, `endpointKind`, `model`, `status`, and optional `providerRequestId` |
 | Model identity | `requestedModel` and, when reported by the provider, `resolvedModel`. The existing `model` field uses the response model ID when available and the requested model ID otherwise. |
 | Attempts | Optional `logicalRequestId` and the paired `attemptIndex` and `attemptKind` |
 | Usage | `usage` is `null` when counts are unavailable. Otherwise it includes `inputTokens` and `outputTokens`, plus `cacheReadInputTokens` and `cacheCreationInputTokens.fiveMinutes` or `.oneHour` when available. |

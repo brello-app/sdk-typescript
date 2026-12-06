@@ -1,6 +1,6 @@
-import type { EventContext, GoogleProvider, Provider } from '../telemetry/event.js';
+import type { EndpointKind, EventContext, GoogleProvider, Provider } from '../telemetry/event.js';
 import { object, text } from '../telemetry/metadata.js';
-import { Observation, type ObservedEndpoint, type RecordEvent } from './observation.js';
+import { Observation, type RecordEvent } from './observation.js';
 import type { Endpoint } from './provider-usage.js';
 import { observe, proxy } from './proxy.js';
 import { watchPromise } from './promise.js';
@@ -8,7 +8,7 @@ import { watchHelper } from './stream.js';
 
 type Context = () => EventContext;
 
-function observedEndpoint(resource: Endpoint | 'google-models', method: PropertyKey): ObservedEndpoint | undefined {
+function observedEndpoint(resource: Endpoint | 'google-models', method: PropertyKey): EndpointKind | undefined {
   if (resource === 'google-models') {
     if (method === 'generateContent' || method === 'generateContentStream') return 'google-generate';
     if (method === 'embedContent') return 'google-embedding';

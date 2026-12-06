@@ -137,6 +137,7 @@ describe('Brello wrapping', () => {
     assert.equal(delivered[0][1].requestedModel, 'gpt');
     assert.equal(delivered[0][1].resolvedModel, 'gpt-resolved');
     assert.equal(delivered[0][1].model, 'gpt-resolved');
+    assert.equal(delivered[0][1].endpointKind, 'responses');
     assert.deepEqual(delivered[0][1].usage, { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 4 });
     assert.deepEqual(delivered[0][1].endUser, { id: 'u1' });
     assert.equal(delivered[0][1].providerRequestId, 'req_openai');
@@ -213,10 +214,10 @@ describe('Brello wrapping', () => {
         },
       },
     });
-    await assert.rejects(brello.withContext({ logicalRequestId: 'operation', attemptIndex: 0, attemptKind: 'primary' },
+    await assert.rejects(brello.withContext({ logicalRequestId: 'operation', attemptIndex: 1, attemptKind: 'primary' },
       () => client.chat.completions.create({ model: 'gpt-primary', fail: true })),
     (error: unknown) => error === failure);
-    const stream = await brello.withContext({ logicalRequestId: 'operation', attemptIndex: 1, attemptKind: 'fallback' },
+    const stream = await brello.withContext({ logicalRequestId: 'operation', attemptIndex: 2, attemptKind: 'fallback' },
       () => client.chat.completions.create({ model: 'gpt-backup' }));
     for await (const chunk of stream) {
       assert.equal(chunk.id, 'completion');
@@ -227,14 +228,40 @@ describe('Brello wrapping', () => {
     assert.deepEqual(delivered[0], delivered[1]);
     assert.deepEqual(delivered[0].map((e) => e.status), ['error', 'cancelled']);
     assert.deepEqual(delivered[0].map((e) => [e.logicalRequestId, e.attemptIndex, e.attemptKind]), [
-      ['operation', 0, 'primary'], ['operation', 1, 'fallback'],
+      ['operation', 1, 'primary'], ['operation', 2, 'fallback'],
     ]);
     assert.equal(delivered[0][0].requestedModel, 'gpt-primary');
     assert.equal(delivered[0][0].resolvedModel, undefined);
     assert.equal(delivered[0][1].requestedModel, 'gpt-backup');
     assert.equal(delivered[0][1].resolvedModel, 'gpt');
+    assert.equal(delivered[0][1].endpointKind, 'chat');
     assert.deepEqual(delivered[0][0].error, { code: 'unavailable', httpStatus: 503 });
     assert.equal(JSON.stringify(delivered).includes('private provider error text'), false);
+  });
+
+  it('keeps provider events deliverable when attempt metadata exceeds contract limits', async () => {
+    const { brello, delivered } = setup();
+    const client = brello.wrap({ embeddings: { async create(params: { model: string }) { return params; } } });
+    const id = 'x'.repeat(128);
+    for (const context of [
+      { logicalRequestId: id, attemptIndex: 100, attemptKind: 'retry' },
+      { logicalRequestId: id + 'x', attemptIndex: 1, attemptKind: 'primary' },
+      { logicalRequestId: id, attemptIndex: 0, attemptKind: 'primary' },
+      { logicalRequestId: id, attemptIndex: 2, attemptKind: 'primary' },
+      { logicalRequestId: id, attemptIndex: 1, attemptKind: 'fallback' },
+      { logicalRequestId: id, attemptIndex: 101, attemptKind: 'retry' },
+    ] as const) {
+      await brello.withContext(context, () => client.embeddings.create({ model: 'example' }));
+    }
+    await brello.flush();
+    const events = delivered.flat();
+    assert.deepEqual(events.map((event) => [
+      event.logicalRequestId, event.attemptIndex, event.attemptKind, event.endpointKind,
+    ]), [
+      [id, 100, 'retry', 'embeddings'],
+      [undefined, undefined, undefined, 'embeddings'],
+      ...Array.from({ length: 4 }, () => [id, undefined, undefined, 'embeddings']),
+    ]);
   });
 
   it('distinguishes both Google backends and sends only generation metadata', async () => {
@@ -278,6 +305,7 @@ describe('Brello wrapping', () => {
     assert.equal(events[0].model, 'gemini-example');
     assert.equal(events[0].requestedModel, 'gemini-example');
     assert.equal(events[0].resolvedModel, 'gemini-example');
+    assert.equal(events[0].endpointKind, 'google-generate');
     assert.equal(events[0].providerRequestId, 'google-response');
     assert.deepEqual(events[0].usage, { inputTokens: 23, outputTokens: 6, cacheReadInputTokens: 7 });
     assert.equal(contentReads, 0);
