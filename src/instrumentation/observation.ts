@@ -17,6 +17,8 @@ export class Observation {
   private readonly start = performance.now();
   private readonly occurredAt = new Date().toISOString();
   private done = false;
+  private readonly requestedModel: string;
+  private resolvedModel?: string;
   private requestId?: string;
   private usage: unknown;
   private googleUsage: TokenUsage | null = null;
@@ -25,11 +27,12 @@ export class Observation {
   constructor(
     readonly endpoint: ObservedEndpoint,
     private readonly provider: Provider,
-    private model: string,
+    model: string,
     private readonly context: EventContext,
     private readonly record: RecordEvent,
   ) {
-    if (endpoint === 'google-generate' || endpoint === 'google-embedding') this.model = googleModelId(model);
+    this.requestedModel = endpoint === 'google-generate' || endpoint === 'google-embedding'
+      ? googleModelId(model) : model;
   }
 
   headers(value: unknown): void {
@@ -46,14 +49,14 @@ export class Observation {
   private metadata(value: Record<string, unknown>): void {
     if (this.endpoint === 'google-generate' || this.endpoint === 'google-embedding') {
       const model = text(value.modelVersion, 256);
-      if (model) this.model = googleModelId(model);
+      if (model) this.resolvedModel = googleModelId(model);
       this.responseId(value.responseId);
       this.serviceTier = googleServiceTier(value.usageMetadata) ?? this.serviceTier;
       if (this.endpoint === 'google-embedding') this.googleUsage = googleEmbeddingUsage(value);
       else if (value.usageMetadata != null) this.googleUsage = googleGenerationUsage(value.usageMetadata);
       return;
     }
-    this.model = text(value.model, 256) ?? this.model;
+    this.resolvedModel = text(value.model, 256) ?? this.resolvedModel;
     this.requestId ??= text(value._request_id, 256);
     this.serviceTier = text(value.service_tier, 64) ?? this.serviceTier;
     if (value.usage != null) this.usage = value.usage;
@@ -140,7 +143,9 @@ export class Observation {
       id: randomUUID(),
       type: 'llm.request',
       provider: this.provider,
-      model: this.model,
+      model: this.resolvedModel ?? this.requestedModel,
+      ...(this.requestedModel ? { requestedModel: this.requestedModel } : {}),
+      ...(this.resolvedModel ? { resolvedModel: this.resolvedModel } : {}),
       occurredAt: this.occurredAt,
       durationMs: Math.round(Math.max(0, performance.now() - this.start)),
       status,

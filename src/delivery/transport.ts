@@ -378,9 +378,10 @@ export class Transport {
   private debugBatch(events: TelemetryEvent[]): void {
     if (!this.options.debug) return;
     const visibleEvents = this.options.debugIncludeContext ? events :
-      events.map(({ endUser, attributes, ...event }) => ({
+      events.map(({ endUser, attributes, logicalRequestId, ...event }) => ({
         ...event,
         ...(endUser ? { endUser: '[masked]' } : {}),
+        ...(logicalRequestId ? { logicalRequestId: '[masked]' } : {}),
         ...(attributes ? { attributes: '[masked]' } : {}),
       }));
     this.debug('Sending events', visibleEvents);

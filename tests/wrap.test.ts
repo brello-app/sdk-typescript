@@ -132,6 +132,11 @@ describe('Brello wrapping', () => {
     await brello.flush();
     assert.equal(delivered.flat().length, 2);
     assert.equal(delivered[0][0].usage, null);
+    assert.equal(delivered[0][0].requestedModel, 'gpt');
+    assert.equal(delivered[0][0].resolvedModel, undefined);
+    assert.equal(delivered[0][1].requestedModel, 'gpt');
+    assert.equal(delivered[0][1].resolvedModel, 'gpt-resolved');
+    assert.equal(delivered[0][1].model, 'gpt-resolved');
     assert.deepEqual(delivered[0][1].usage, { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 4 });
     assert.deepEqual(delivered[0][1].endUser, { id: 'u1' });
     assert.equal(delivered[0][1].providerRequestId, 'req_openai');
@@ -208,9 +213,12 @@ describe('Brello wrapping', () => {
         },
       },
     });
-    await assert.rejects(client.chat.completions.create({ model: 'gpt', fail: true }),
-      (error: unknown) => error === failure);
-    for await (const chunk of await client.chat.completions.create({ model: 'gpt' })) {
+    await assert.rejects(brello.withContext({ logicalRequestId: 'operation', attemptIndex: 0, attemptKind: 'primary' },
+      () => client.chat.completions.create({ model: 'gpt-primary', fail: true })),
+    (error: unknown) => error === failure);
+    const stream = await brello.withContext({ logicalRequestId: 'operation', attemptIndex: 1, attemptKind: 'fallback' },
+      () => client.chat.completions.create({ model: 'gpt-backup' }));
+    for await (const chunk of stream) {
       assert.equal(chunk.id, 'completion');
       break;
     }
@@ -218,6 +226,13 @@ describe('Brello wrapping', () => {
     await brello.flush(3_000);
     assert.deepEqual(delivered[0], delivered[1]);
     assert.deepEqual(delivered[0].map((e) => e.status), ['error', 'cancelled']);
+    assert.deepEqual(delivered[0].map((e) => [e.logicalRequestId, e.attemptIndex, e.attemptKind]), [
+      ['operation', 0, 'primary'], ['operation', 1, 'fallback'],
+    ]);
+    assert.equal(delivered[0][0].requestedModel, 'gpt-primary');
+    assert.equal(delivered[0][0].resolvedModel, undefined);
+    assert.equal(delivered[0][1].requestedModel, 'gpt-backup');
+    assert.equal(delivered[0][1].resolvedModel, 'gpt');
     assert.deepEqual(delivered[0][0].error, { code: 'unavailable', httpStatus: 503 });
     assert.equal(JSON.stringify(delivered).includes('private provider error text'), false);
   });
@@ -261,6 +276,8 @@ describe('Brello wrapping', () => {
     assert.deepEqual(events.map((event) => event.provider), ['google_ai_studio', 'google_vertex_ai']);
     assert.equal(events[0].feature, 'summary');
     assert.equal(events[0].model, 'gemini-example');
+    assert.equal(events[0].requestedModel, 'gemini-example');
+    assert.equal(events[0].resolvedModel, 'gemini-example');
     assert.equal(events[0].providerRequestId, 'google-response');
     assert.deepEqual(events[0].usage, { inputTokens: 23, outputTokens: 6, cacheReadInputTokens: 7 });
     assert.equal(contentReads, 0);

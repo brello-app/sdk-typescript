@@ -1,11 +1,17 @@
 export type GoogleProvider = 'google_ai_studio' | 'google_vertex_ai';
 export type Provider = 'openai' | 'anthropic' | GoogleProvider;
+export type AttemptKind = 'primary' | 'retry' | 'fallback';
 export type Status = 'success' | 'error' | 'cancelled';
 
 /** Application metadata that can be supplied per wrapper or async context. */
 export interface BrelloContext {
   endUser?: { id?: string; name?: string } | false;
   feature?: string;
+  /** Opaque ID shared by the provider calls in one application operation. */
+  logicalRequestId?: string;
+  /** Zero-based position in that operation. */
+  attemptIndex?: number;
+  attemptKind?: AttemptKind;
   attributes?: Record<string, string | number | boolean> | false;
 }
 
@@ -28,6 +34,11 @@ export interface TelemetryEvent {
   durationMs: number;
   provider: Provider;
   model: string;
+  requestedModel?: string;
+  resolvedModel?: string;
+  logicalRequestId?: string;
+  attemptIndex?: number;
+  attemptKind?: AttemptKind;
   status: Status;
   usage: TokenUsage | null;
   providerRequestId?: string;
@@ -41,6 +52,6 @@ export interface TelemetryEvent {
 }
 
 /** Validated context before the transport applies collection settings and hashing. */
-export type EventContext = Pick<TelemetryEvent, 'feature' | 'attributes'> & {
+export type EventContext = Pick<TelemetryEvent, 'feature' | 'attributes' | 'logicalRequestId' | 'attemptIndex' | 'attemptKind'> & {
   endUser?: Exclude<BrelloContext['endUser'], false>;
 };

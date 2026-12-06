@@ -8,5 +8,5 @@ export type {
   BrelloOptions,
   BrelloWrapOptions,
 } from './client.js';
-export type { BrelloContext } from './telemetry/event.js';
+export type { AttemptKind, BrelloContext } from './telemetry/event.js';
 
