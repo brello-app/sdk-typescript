@@ -2,6 +2,11 @@
 
 All notable changes to `@brello/sdk` will be recorded here.
 
+## 0.0.5
+
+- Enforce active project daily budget blocks before new wrapped provider calls.
+- Document budget errors, provider options, attempt context, and flushing in the public API.
+
 ## 0.0.4
 
 - Track OpenRouter Chat Completions through the official OpenRouter SDK or an OpenAI client connected to OpenRouter.
