@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { BudgetExceededError, readBudget, type BudgetBlock } from '../budget.js';
 import manifest from '../../package.json' with { type: 'json' };
 import type { TelemetryEvent } from '../telemetry/event.js';
 import { object } from '../telemetry/metadata.js';
@@ -14,10 +15,20 @@ const MAX_ATTEMPTS = 5;
 const REQUEST_TIMEOUT_MS = 3_000;
 const FLUSH_INTERVAL_MS = 2_000;
 const BATCH_SIZE = 20;
+const CONFIG_INTERVAL_MS = 60_000;
+const BUDGET_INTERVAL_MS = 30_000;
+const CONFIG_ACTIVE_MS = 120_000;
 const CIRCUIT_FAILURES = 3;
 const CIRCUIT_INITIAL_MS = 30_000;
 const CIRCUIT_MAX_MS = 300_000;
 const encoder = new TextEncoder();
+
+function retryAfterMs(response: Response | undefined, now: number): number {
+  const header = response?.headers.get('Retry-After')?.trim();
+  if (!header) return 0;
+  const delay = /^\d+$/.test(header) ? Number(header) * 1_000 : Date.parse(header) - now;
+  return Number.isFinite(delay) ? Math.max(0, delay) : 0;
+}
 
 interface Entry {
   event: TelemetryEvent;
@@ -62,11 +73,39 @@ export class Transport {
   private circuitDelay = 0;
   private consecutiveFailures = 0;
   private nextConfigAt = 0;
+  private configRefresh?: Promise<void>;
+  private configTimer?: ReturnType<typeof setTimeout>;
+  private configActiveUntil = 0;
+  private budgetSupported = false;
+  private budgetBlock?: BudgetBlock;
   private collection?: Collection;
   private lastDropLogAt = -Infinity;
   private readonly dropped = { buffer_full: 0, expired: 0, attempts_exhausted: 0 };
 
   constructor(private readonly options: TransportOptions) {}
+
+  /** Kick off configuration in the background before inspecting the cached decision. */
+  beforeProviderCall(): void {
+    this.configActiveUntil = performance.now() + CONFIG_ACTIVE_MS;
+    void this.refreshCollection();
+    this.scheduleConfig();
+    const block = this.budgetBlock;
+    if (block && performance.now() < block.deadline) throw new BudgetExceededError(block.expiresAt);
+  }
+
+  private scheduleConfig(): void {
+    if (this.disabled || !this.budgetSupported || this.configRefresh || this.configTimer) return;
+    const delay = Math.ceil(Math.max(0, this.nextConfigAt - Date.now()));
+    if (performance.now() + delay >= this.configActiveUntil) return;
+    this.configTimer = setTimeout(() => {
+      this.configTimer = undefined;
+      if (performance.now() < this.configActiveUntil) {
+        void this.refreshCollection();
+        this.scheduleConfig();
+      }
+    }, Math.min(delay, 2_147_483_647));
+    this.configTimer.unref?.();
+  }
 
   /** Admit an event within the count and UTF-8 byte budgets, evicting pending entries first. */
   enqueue(event: TelemetryEvent): void {
@@ -202,20 +241,44 @@ export class Transport {
     if (expired) this.recordDrops('expired', expired);
   }
 
-  private async refreshCollection(): Promise<void> {
-    if (Date.now() < this.nextConfigAt) return;
+  private refreshCollection(): Promise<void> | undefined {
+    if (this.configRefresh) return this.configRefresh;
+    if (this.disabled || Date.now() < this.nextConfigAt) return undefined;
+    clearTimeout(this.configTimer);
+    this.configTimer = undefined;
+    const started = performance.now();
+    this.configRefresh = Promise.resolve().then(() => this.fetchConfig(started)).finally(() => {
+      this.configRefresh = undefined;
+      this.scheduleConfig();
+    });
+    return this.configRefresh;
+  }
+
+  private async fetchConfig(started: number): Promise<void> {
     // Clear old preferences before refreshing so a failed config read cannot
     // authorize stale user data or attributes.
     this.collection = undefined;
-    this.nextConfigAt = Date.now() + 60_000;
+    const defaultInterval = this.budgetSupported ? BUDGET_INTERVAL_MS : CONFIG_INTERVAL_MS;
+    this.nextConfigAt = Date.now() + defaultInterval;
     try {
       const response = await this.request('config');
       if (!response.ok) {
         cancelBody(response.body);
         if (response.status === 401) this.disable();
+        if (response.status === 429) {
+          const now = Date.now();
+          this.nextConfigAt = Math.max(this.nextConfigAt, now + retryAfterMs(response, now));
+        }
         return;
       }
-      const data = object(object(await readJson(response)).data);
+      const envelope = object(await readJson(response));
+      if (!envelope.data || typeof envelope.data !== 'object' || Array.isArray(envelope.data)) return;
+      const data = object(envelope.data);
+      const budget = readBudget(data, started);
+      if (budget !== undefined) {
+        this.budgetBlock = budget ?? undefined;
+        this.budgetSupported = Object.hasOwn(data, 'budget');
+      }
       const collection = object(data.collection);
       const identity = object(object(data.identity).endUser);
       this.collection = {
@@ -227,8 +290,10 @@ export class Transport {
           /^[A-Za-z0-9_-]{43}$/.test(identity.secret) && typeof identity.domain === 'string'
           ? { secret: identity.secret, domain: identity.domain } : {}),
       };
-      if (typeof data.refreshAfterSeconds === 'number' && Number.isFinite(data.refreshAfterSeconds))
-        this.nextConfigAt = Date.now() + Math.max(1, data.refreshAfterSeconds) * 1_000;
+      const interval = data.refreshAfterSeconds;
+      const delay = typeof interval === 'number' && Number.isFinite(interval) && interval >= 0 && interval <= 86_400
+        ? Math.max(1, interval) * 1_000 : this.budgetSupported ? BUDGET_INTERVAL_MS : CONFIG_INTERVAL_MS;
+      this.nextConfigAt = Date.now() + delay * (this.budgetSupported ? 1 + Math.random() * 0.1 : 1);
     } catch {
       this.debug('SDK configuration unavailable');
     }
@@ -307,17 +372,8 @@ export class Transport {
       this.circuitUntil = now + delay;
       this.debug('circuit_open', { delayMs: Math.round(delay) });
     }
-    const header = response?.headers.get('Retry-After')?.trim();
-    let retryAfter = 0;
-    if (header) {
-      if (/^\d+$/.test(header)) retryAfter = Number(header) * 1_000;
-      else {
-        const timestamp = Date.parse(header);
-        if (Number.isFinite(timestamp)) retryAfter = Math.max(0, timestamp - now);
-      }
-    }
     const backoff = Math.min(500 * 2 ** batch[0].failures, 8_000);
-    this.retryAt = now + Math.max(retryAfter, backoff * (0.5 + Math.random() / 2));
+    this.retryAt = now + Math.max(retryAfterMs(response, now), backoff * (0.5 + Math.random() / 2));
     const retry = batch.filter((entry) => ++entry.failures < MAX_ATTEMPTS);
     if (retry.length < batch.length) this.recordDrops('attempts_exhausted', batch.length - retry.length);
     return retry;
@@ -358,6 +414,8 @@ export class Transport {
 
   private disable(): void {
     this.disabled = true;
+    clearTimeout(this.configTimer);
+    this.configTimer = undefined;
     this.bufferedBytes -= this.pending.reduce((total, entry) => total + entry.bytes, 0);
     this.pending = [];
     try {

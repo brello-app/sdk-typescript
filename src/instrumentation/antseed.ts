@@ -1,4 +1,4 @@
-import type { TokenUsage } from '../telemetry/event.js';
+import type { AntseedCostEstimate, TokenUsage } from '../telemetry/event.js';
 import { text } from '../telemetry/metadata.js';
 
 /**
@@ -8,7 +8,7 @@ import { text } from '../telemetry/metadata.js';
  */
 export interface AntseedPricing {
   /** Cost of this request in USD, sent on non-streaming responses. */
-  costUsd?: number;
+  costUsd?: string;
   /** The seller's free allowance covered the request. */
   free: boolean;
   /** The serving seller's prices in USD per million tokens, sent on every response. */
@@ -26,9 +26,12 @@ function usd(headers: Headers, name: string): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
+const USD_AMOUNT = /^\d{1,10}(\.\d{1,12})?$/;
+
 export function antseedPricing(headers: Headers): AntseedPricing {
+  const cost = headers.get('x-antseed-estimated-cost-usd')?.trim();
   return {
-    costUsd: usd(headers, 'x-antseed-estimated-cost-usd'),
+    costUsd: cost && USD_AMOUNT.test(cost) ? cost : undefined,
     free: headers.get('x-antseed-free-tier')?.trim().toLowerCase() === 'covered',
     inputUsdPerMillion: usd(headers, 'x-antseed-input-usd-per-million'),
     outputUsdPerMillion: usd(headers, 'x-antseed-output-usd-per-million'),
@@ -44,14 +47,20 @@ export function antseedPricing(headers: Headers): AntseedPricing {
  * the same way Antseed does: cache reads at the cached rate when the seller
  * sets one, otherwise as regular input.
  */
-export function antseedCost(pricing: AntseedPricing, usage: TokenUsage | null): number | undefined {
-  if (pricing.costUsd !== undefined) return pricing.costUsd;
-  if (pricing.free) return 0;
+export function antseedCost(
+  pricing: AntseedPricing, usage: TokenUsage | null, streamed: boolean,
+): AntseedCostEstimate | undefined {
+  if (pricing.costUsd !== undefined)
+    return { currency: 'USD', amount: pricing.costUsd, source: 'antseed_response' };
+  if (pricing.free)
+    return { currency: 'USD', amount: '0', source: streamed ? 'antseed_stream' : 'antseed_response' };
   const input = pricing.inputUsdPerMillion;
   const output = pricing.outputUsdPerMillion;
-  if (!usage || input === undefined || output === undefined) return undefined;
+  if (!streamed || !usage || input === undefined || output === undefined) return undefined;
   const cached = Math.min(usage.cacheReadInputTokens ?? 0, usage.inputTokens);
   const cost = ((usage.inputTokens - cached) * input + cached * (pricing.cachedInputUsdPerMillion ?? input) +
     usage.outputTokens * output) / 1_000_000;
-  return Number.isFinite(cost) ? cost : undefined;
+  if (!Number.isFinite(cost) || cost >= 10_000_000_000) return undefined;
+  const amount = cost.toFixed(12).replace(/\.?0+$/, '');
+  return USD_AMOUNT.test(amount) ? { currency: 'USD', amount, source: 'antseed_stream' } : undefined;
 }

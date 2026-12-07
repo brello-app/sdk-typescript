@@ -24,13 +24,14 @@ function observedEndpoint(resource: Endpoint | 'google-models' | 'openrouter-cha
  * are recorded on a best-effort basis, then rethrown unchanged.
  */
 function wrapResource<T extends object>(
-  resource: T, name: Endpoint | 'google-models' | 'openrouter-chat', provider: Provider, context: Context, record: RecordEvent,
+  resource: T, name: Endpoint | 'google-models' | 'openrouter-chat', provider: Provider, context: Context, record: RecordEvent, beforeCall: () => void,
 ): T {
   return proxy(resource, (key, value) => {
     if (typeof value !== 'function') return value;
     const endpoint = observedEndpoint(name, key);
     if (!endpoint) return value.bind(resource);
     return function (...args: unknown[]) {
+      beforeCall();
       const observation = observe(() => {
         const params = object(args[0]);
         const model = text(name === 'openrouter-chat' ? object(params.chatRequest).model : params.model, 256);
@@ -53,25 +54,25 @@ function wrapResource<T extends object>(
  * The resource allowlist defines the SDK surface we observe. Other client
  * methods are delegated to the provider without creating events.
  */
-export function wrapClient<T extends object>(client: T, context: Context, record: RecordEvent, provider?: WrapProvider): T {
+export function wrapClient<T extends object>(client: T, context: Context, record: RecordEvent, beforeCall: () => void, provider?: WrapProvider): T {
   return proxy(client, (key, value) => {
     if (provider === 'google_ai_studio' || provider === 'google_vertex_ai') {
       if (key === 'models' && value && typeof value === 'object')
-        return wrapResource(value, 'google-models', provider, context, record);
+        return wrapResource(value, 'google-models', provider, context, record, beforeCall);
       return typeof value === 'function' ? value.bind(client) : value;
     }
     if (key === 'chat' && value && typeof value === 'object') {
       if (provider === 'openrouter' && typeof Reflect.get(value, 'send') === 'function')
-        return wrapResource(value, 'openrouter-chat', provider, context, record);
+        return wrapResource(value, 'openrouter-chat', provider, context, record, beforeCall);
       return proxy(value, (resource, completions) =>
         resource === 'completions' && completions && typeof completions === 'object'
-          ? wrapResource(completions, 'chat', provider ?? 'openai', context, record) : completions);
+          ? wrapResource(completions, 'chat', provider ?? 'openai', context, record, beforeCall) : completions);
     }
-    if (provider === 'antseed' && value && typeof value === 'object') {
-      if (key === 'responses' || key === 'messages') return wrapResource(value, key, provider, context, record);
-    } else if (provider !== 'openrouter' && value && typeof value === 'object') {
-      if (key === 'responses' || key === 'embeddings') return wrapResource(value, key, 'openai', context, record);
-      if (key === 'messages') return wrapResource(value, 'messages', 'anthropic', context, record);
+    if (provider !== 'openrouter' && value && typeof value === 'object') {
+      if (key === 'responses' || (key === 'embeddings' && provider !== 'antseed'))
+        return wrapResource(value, key, provider === 'antseed' ? provider : 'openai', context, record, beforeCall);
+      if (key === 'messages')
+        return wrapResource(value, key, provider === 'antseed' ? provider : 'anthropic', context, record, beforeCall);
     }
     return typeof value === 'function' ? value.bind(client) : value;
   });

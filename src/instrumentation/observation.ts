@@ -27,6 +27,7 @@ export class Observation {
   private googleUsage: TokenUsage | null = null;
   private serviceTier?: string;
   private antseed?: AntseedPricing;
+  private streamed = false;
 
   constructor(
     readonly endpoint: EndpointKind,
@@ -86,6 +87,10 @@ export class Observation {
     else if (status === 'failed' || status === 'incomplete' || (this.provider === 'openrouter' && response.error != null))
       this.finish('error', response.error, true);
     else this.finish('success', undefined, true);
+  }
+
+  startStream(): void {
+    this.streamed = true;
   }
 
   chunk(value: unknown): void {
@@ -156,7 +161,7 @@ export class Observation {
       usage = this.endpoint === 'google-generate' || this.endpoint === 'google-embedding'
         ? this.googleUsage : this.provider === 'openrouter' ? openRouterUsage(this.usage) : readUsage(this.endpoint, this.usage);
     }
-    if (this.antseed) this.reportedCostCredits = antseedCost(this.antseed, usage);
+    const costEstimate = this.antseed && antseedCost(this.antseed, usage, this.streamed);
     this.record({
       ...this.context,
       id: randomUUID(),
@@ -167,6 +172,7 @@ export class Observation {
       ...(this.requestedModel ? { requestedModel: this.requestedModel } : {}),
       ...(this.resolvedModel ? { resolvedModel: this.resolvedModel } : {}),
       ...(this.routedProvider ? { routedProvider: this.routedProvider } : {}),
+      ...(costEstimate ? { costEstimate } : {}),
       ...(this.reportedCostCredits !== undefined ? { reportedCostCredits: this.reportedCostCredits } : {}),
       occurredAt: this.occurredAt,
       durationMs: Math.round(Math.max(0, performance.now() - this.start)),

@@ -2,9 +2,10 @@
 
 All notable changes to `@brello/sdk` will be recorded here.
 
-## Unreleased
+## 0.0.5
 
-- Track Antseed requests with `provider: 'antseed'`, using the per-request cost from the response headers, or the serving seller's prices for streamed responses.
+- Enforce active project daily budget blocks before new wrapped provider calls.
+- Document budget errors, provider options, attempt context, and flushing in the public API.
 
 ## 0.0.4
 
@@ -13,6 +14,7 @@ All notable changes to `@brello/sdk` will be recorded here.
 
 ## Unreleased
 
+- Track Antseed requests with per-call USD estimates from response headers or streamed usage.
 - Add the initial TypeScript SDK scaffold.
 - Add non-throwing API-key configuration status and local CRC-32 format validation.
 - Add ESM/CommonJS build, lint, typecheck, test, and CI setup.

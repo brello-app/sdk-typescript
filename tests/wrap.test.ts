@@ -394,18 +394,19 @@ describe('Brello wrapping', () => {
     assert.deepEqual(events.map((event) => event.endpointKind), ['chat', 'chat', 'chat', 'chat', 'responses', 'chat']);
     for (const event of events) assert.equal(event.provider, 'antseed');
     for (const event of events.slice(0, 5)) assert.equal(event.routedProvider, peerId);
-    assert.equal(events[0].reportedCostCredits, 0.000123);
+    assert.deepEqual(events[0].costEstimate, { currency: 'USD', amount: '0.000123', source: 'antseed_response' });
     assert.equal(events[0].providerRequestId, 'req-kimi-k2.6');
     assert.deepEqual(events[0].usage, { inputTokens: 1000, outputTokens: 200, cacheReadInputTokens: 400 });
     // (600 fresh x $2 + 400 cached x $0.5 + 200 output x $8) per million tokens
-    assert.ok(Math.abs(Number(events[1].reportedCostCredits) - 0.003) < 1e-12);
-    assert.equal(events[2].reportedCostCredits, 0);
+    assert.deepEqual(events[1].costEstimate, { currency: 'USD', amount: '0.003', source: 'antseed_stream' });
+    assert.deepEqual(events[2].costEstimate, { currency: 'USD', amount: '0', source: 'antseed_stream' });
     assert.equal(events[3].usage, null);
-    assert.equal(events[3].reportedCostCredits, undefined);
-    assert.equal(events[4].reportedCostCredits, 0.000123);
+    assert.equal(events[3].costEstimate, undefined);
+    assert.deepEqual(events[4].costEstimate, { currency: 'USD', amount: '0.000123', source: 'antseed_response' });
     assert.equal(events[4].providerRequestId, 'req-responses-model');
     assert.deepEqual(events[5].error, { httpStatus: 402 });
-    assert.equal(events[5].reportedCostCredits, undefined);
+    assert.equal(events[5].costEstimate, undefined);
+    assert.ok(events.every((event) => event.reportedCostCredits === undefined));
     assert.doesNotMatch(JSON.stringify(events), /private prompt|private provider text|test-key/);
   });
 
@@ -417,6 +418,7 @@ describe('Brello wrapping', () => {
     };
     const raw = new Response('raw-body', { headers: {
       'x-antseed-request-id': 'req-messages',
+      'x-antseed-estimated-cost-usd': '0.000465',
       'x-antseed-input-usd-per-million': '3',
       'x-antseed-output-usd-per-million': '15',
       'x-antseed-cached-input-usd-per-million': '0.3',
@@ -437,7 +439,7 @@ describe('Brello wrapping', () => {
     assert.equal(event.providerRequestId, 'req-messages');
     assert.deepEqual(event.usage, { inputTokens: 150, outputTokens: 10, cacheReadInputTokens: 50 });
     // (100 fresh x $3 + 50 cached x $0.3 + 10 output x $15) per million tokens
-    assert.ok(Math.abs(Number(event.reportedCostCredits) - 0.000465) < 1e-12);
+    assert.deepEqual(event.costEstimate, { currency: 'USD', amount: '0.000465', source: 'antseed_response' });
   });
 
   it('distinguishes both Google backends and sends only generation metadata', async () => {
