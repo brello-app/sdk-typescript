@@ -47,6 +47,13 @@ export function watchResult(value: unknown, observation: Observation): unknown {
         const iterator = Reflect.apply(method, value, []) as AsyncIterator<unknown>;
         return observe(() => watchIterator(iterator, observation), iterator);
       };
+      if (key === 'cancel' && observation.provider === 'openrouter') return (...args: unknown[]) => {
+        const result = Reflect.apply(method, value, args);
+        return Promise.resolve(result).then((response) => {
+          observe(() => observation.finish('cancelled'), undefined);
+          return response;
+        });
+      };
       return method.bind(value);
     });
   }

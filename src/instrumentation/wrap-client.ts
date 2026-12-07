@@ -1,4 +1,4 @@
-import type { EndpointKind, EventContext, GoogleProvider, Provider } from '../telemetry/event.js';
+import type { EndpointKind, EventContext, Provider, WrapProvider } from '../telemetry/event.js';
 import { object, text } from '../telemetry/metadata.js';
 import { Observation, type RecordEvent } from './observation.js';
 import type { Endpoint } from './provider-usage.js';
@@ -8,7 +8,8 @@ import { watchHelper } from './stream.js';
 
 type Context = () => EventContext;
 
-function observedEndpoint(resource: Endpoint | 'google-models', method: PropertyKey): EndpointKind | undefined {
+function observedEndpoint(resource: Endpoint | 'google-models' | 'openrouter-chat', method: PropertyKey): EndpointKind | undefined {
+  if (resource === 'openrouter-chat') return method === 'send' ? 'chat' : undefined;
   if (resource === 'google-models') {
     if (method === 'generateContent' || method === 'generateContentStream') return 'google-generate';
     if (method === 'embedContent') return 'google-embedding';
@@ -23,7 +24,7 @@ function observedEndpoint(resource: Endpoint | 'google-models', method: Property
  * are recorded on a best-effort basis, then rethrown unchanged.
  */
 function wrapResource<T extends object>(
-  resource: T, name: Endpoint | 'google-models', provider: Provider, context: Context, record: RecordEvent,
+  resource: T, name: Endpoint | 'google-models' | 'openrouter-chat', provider: Provider, context: Context, record: RecordEvent,
 ): T {
   return proxy(resource, (key, value) => {
     if (typeof value !== 'function') return value;
@@ -31,8 +32,9 @@ function wrapResource<T extends object>(
     if (!endpoint) return value.bind(resource);
     return function (...args: unknown[]) {
       const observation = observe(() => {
-        const model = text(object(args[0]).model, 256);
-        return model ? new Observation(endpoint, provider, model, context(), record) : undefined;
+        const params = object(args[0]);
+        const model = text(name === 'openrouter-chat' ? object(params.chatRequest).model : params.model, 256);
+        return model || provider === 'openrouter' ? new Observation(endpoint, provider, model, context(), record) : undefined;
       }, undefined);
       let result: unknown;
       try {
@@ -51,19 +53,21 @@ function wrapResource<T extends object>(
  * The resource allowlist defines the SDK surface we observe. Other client
  * methods are delegated to the provider without creating events.
  */
-export function wrapClient<T extends object>(client: T, context: Context, record: RecordEvent, googleProvider?: GoogleProvider): T {
+export function wrapClient<T extends object>(client: T, context: Context, record: RecordEvent, provider?: WrapProvider): T {
   return proxy(client, (key, value) => {
-    if (googleProvider === 'google_ai_studio' || googleProvider === 'google_vertex_ai') {
+    if (provider === 'google_ai_studio' || provider === 'google_vertex_ai') {
       if (key === 'models' && value && typeof value === 'object')
-        return wrapResource(value, 'google-models', googleProvider, context, record);
+        return wrapResource(value, 'google-models', provider, context, record);
       return typeof value === 'function' ? value.bind(client) : value;
     }
     if (key === 'chat' && value && typeof value === 'object') {
+      if (provider === 'openrouter' && typeof Reflect.get(value, 'send') === 'function')
+        return wrapResource(value, 'openrouter-chat', provider, context, record);
       return proxy(value, (resource, completions) =>
         resource === 'completions' && completions && typeof completions === 'object'
-          ? wrapResource(completions, 'chat', 'openai', context, record) : completions);
+          ? wrapResource(completions, 'chat', provider ?? 'openai', context, record) : completions);
     }
-    if (value && typeof value === 'object') {
+    if (provider !== 'openrouter' && value && typeof value === 'object') {
       if (key === 'responses' || key === 'embeddings') return wrapResource(value, key, 'openai', context, record);
       if (key === 'messages') return wrapResource(value, 'messages', 'anthropic', context, record);
     }

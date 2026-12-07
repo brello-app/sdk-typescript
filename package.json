@@ -63,8 +63,10 @@
   "packageManager": "pnpm@12.18.0",
   "devDependencies": {
     "@eslint/js": "^10.0.0",
+    "@openrouter/sdk": "1.5.185",
     "@types/node": "^22.0.0",
     "eslint": "^10.0.0",
+    "openai": "7.71.0",
     "tsdown": "^0.23.3",
     "typescript": "^6.0.0",
     "typescript-eslint": "^8.70.0",

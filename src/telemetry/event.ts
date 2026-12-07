@@ -1,5 +1,6 @@
 export type GoogleProvider = 'google_ai_studio' | 'google_vertex_ai';
-export type Provider = 'openai' | 'anthropic' | GoogleProvider;
+export type WrapProvider = GoogleProvider | 'openrouter';
+export type Provider = 'openai' | 'anthropic' | WrapProvider;
 export type EndpointKind = 'responses' | 'chat' | 'embeddings' | 'messages' | 'google-generate' | 'google-embedding';
 export type AttemptKind = 'primary' | 'retry' | 'fallback';
 export type Status = 'success' | 'error' | 'cancelled';
@@ -38,6 +39,8 @@ export interface TelemetryEvent {
   model: string;
   requestedModel?: string;
   resolvedModel?: string;
+  routedProvider?: string;
+  reportedCostCredits?: number;
   logicalRequestId?: string;
   attemptIndex?: number;
   attemptKind?: AttemptKind;

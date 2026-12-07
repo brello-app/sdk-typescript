@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { HTTPClient, OpenRouter } from '@openrouter/sdk';
+import OpenAI from 'openai';
 import { describe, it } from 'vitest';
 import { Brello } from '../src/index.js';
 
@@ -262,6 +264,82 @@ describe('Brello wrapping', () => {
       [undefined, undefined, undefined, 'embeddings'],
       ...Array.from({ length: 4 }, () => [id, undefined, undefined, 'embeddings']),
     ]);
+  });
+
+  it('observes actual OpenRouter and OpenAI clients with the same OpenRouter event contract', async () => {
+    const { brello, delivered } = setup();
+    const response = {
+      id: 'gen-router', model: 'openai/version', created: 1, system_fingerprint: null,
+      provider: 'ExampleHost', choices: [],
+      usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11, cost: 0 },
+    };
+    const chunk = { ...response, system_fingerprint: 'test', object: 'chat.completion.chunk' };
+    const requests: string[] = [];
+    function streamResponse(fail = false) {
+      const last = fail ? { ...chunk, error: { code: 502, message: 'private provider text' } } : chunk;
+      return new Response(`data: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`, {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }
+    const native = brello.wrap(new OpenRouter({
+      apiKey: 'test-key', retryConfig: { strategy: 'none' },
+      httpClient: new HTTPClient({ fetcher: async (input) => {
+        const request = input as Request;
+        requests.push(new URL(request.url).pathname);
+        const { stream, model } = await request.json();
+        if (model === 'openrouter/no-cost') return Response.json({
+          ...response, object: 'chat.completion',
+          usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 },
+        });
+        return stream ? streamResponse(model === 'openrouter/error') :
+          Response.json({ ...response, object: 'chat.completion' });
+      } }),
+    }), { provider: 'openrouter' });
+    const compatible = brello.wrap(new OpenAI({
+      apiKey: 'test-key', baseURL: 'https://openrouter.ai/api/v1', maxRetries: 0,
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        requests.push(new URL(request.url).pathname);
+        const { stream } = await request.json();
+        return stream ? streamResponse() : Response.json({ ...response, object: 'chat.completion' });
+      },
+    }), { provider: 'openrouter' });
+
+    const messages = [{ role: 'user' as const, content: 'private prompt' }];
+    const model = 'openrouter/auto';
+    assert.equal((await native.chat.send({ chatRequest: { model, messages, stream: false } })).id, 'gen-router');
+    assert.equal((await compatible.chat.completions.create({ model, messages })).id, 'gen-router');
+    for await (const value of await compatible.chat.completions.create({ model, messages, stream: true })) {
+      assert.equal(value.id, 'gen-router');
+    }
+    for (const [requested, stop] of [[model, false], [model, true], ['openrouter/error', false]] as const) {
+      const stream = await native.chat.send({ chatRequest: { model: requested, messages, stream: true } });
+      for await (const value of stream) {
+        assert.equal(value.id, 'gen-router');
+        if (stop) break;
+      }
+    }
+    await native.chat.send({ chatRequest: { model: 'openrouter/no-cost', messages, stream: false } });
+    await brello.flush();
+
+    const events = delivered.flat();
+    assert.deepEqual(requests, Array.from({ length: 7 }, () => '/api/v1/chat/completions'));
+    assert.deepEqual(events.map((event) => event.status),
+      ['success', 'success', 'success', 'success', 'cancelled', 'error', 'success']);
+    assert.equal(events[6].reportedCostCredits, undefined);
+    assert.deepEqual(events[6].usage, { inputTokens: 8, outputTokens: 3 });
+    for (const event of events.slice(0, 6)) {
+      assert.equal(event.provider, 'openrouter');
+      assert.equal(event.endpointKind, 'chat');
+      assert.equal(event.model, 'openai/version');
+      assert.equal(event.resolvedModel, 'openai/version');
+      assert.equal(event.providerRequestId, 'gen-router');
+      assert.equal(event.reportedCostCredits, 0);
+    }
+    assert.equal(events[0].requestedModel, model);
+    assert.equal(events[1].routedProvider, 'ExampleHost');
+    assert.deepEqual(events[3].usage, { inputTokens: 8, outputTokens: 3 });
+    assert.doesNotMatch(JSON.stringify(events), /private prompt|private provider text|test-key/);
   });
 
   it('distinguishes both Google backends and sends only generation metadata', async () => {

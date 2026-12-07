@@ -145,6 +145,24 @@ const result = await brello.withContext(
 
 When your router starts another attempt, reuse the ID, increment the index, and set `attemptKind` to `retry` or `fallback`. A provider SDK's internal retries are included in the wrapped call's duration.
 
+## OpenRouter Chat Completions
+
+Pass `provider: 'openrouter'` to instrument either the official OpenRouter SDK or an OpenAI client configured with `baseURL: 'https://openrouter.ai/api/v1'`. Both clients support regular and streaming chat calls.
+
+~~~ts
+import { OpenRouter } from '@openrouter/sdk';
+
+const client = brello.wrap(
+  new OpenRouter({ apiKey: process.env.OPENROUTER_API_KEY }),
+  { provider: 'openrouter' },
+);
+const response = await client.chat.send({
+  chatRequest: { model: 'openrouter/auto', messages, stream: false },
+});
+~~~
+
+Consume streaming responses with `for await...of`. OpenRouter chat events include any reported model, token counts, generation ID, upstream provider name and credit cost that the client exposes. App-managed retries and fallbacks use the same Brello attempt context as other providers. Tested with `@openrouter/sdk@1.5.185` and `openai@7.71.0`.
+
 ## What gets sent
 
 | Data | Fields |

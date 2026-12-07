@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { EndpointKind, EventContext, Provider, Status, TelemetryEvent, TokenUsage } from '../telemetry/event.js';
 import { count, object, text } from '../telemetry/metadata.js';
 import { googleEmbeddingUsage, googleGenerationUsage, googleModelId, googleServiceTier } from './google-usage.js';
+import { openRouterUsage } from './openrouter.js';
 import { readUsage } from './provider-usage.js';
 
 export type RecordEvent = (event: TelemetryEvent) => void;
@@ -16,7 +17,9 @@ export class Observation {
   private readonly start = performance.now();
   private readonly occurredAt = new Date().toISOString();
   private done = false;
-  private readonly requestedModel: string;
+  private readonly requestedModel?: string;
+  private routedProvider?: string;
+  private reportedCostCredits?: number;
   private resolvedModel?: string;
   private requestId?: string;
   private usage: unknown;
@@ -25,12 +28,12 @@ export class Observation {
 
   constructor(
     readonly endpoint: EndpointKind,
-    private readonly provider: Provider,
-    model: string,
+    readonly provider: Provider,
+    model: string | undefined,
     private readonly context: EventContext,
     private readonly record: RecordEvent,
   ) {
-    this.requestedModel = endpoint === 'google-generate' || endpoint === 'google-embedding'
+    this.requestedModel = model !== undefined && (endpoint === 'google-generate' || endpoint === 'google-embedding')
       ? googleModelId(model) : model;
   }
 
@@ -56,8 +59,15 @@ export class Observation {
       return;
     }
     this.resolvedModel = text(value.model, 256) ?? this.resolvedModel;
+    if (this.provider === 'openrouter') {
+      this.responseId(value.id);
+      this.routedProvider = text(value.provider, 128) ?? this.routedProvider;
+      const cost = object(value.usage).cost;
+      if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) this.reportedCostCredits = cost;
+    }
     this.requestId ??= text(value._request_id, 256);
-    this.serviceTier = text(value.service_tier, 64) ?? this.serviceTier;
+    this.serviceTier = text(value.service_tier ?? (this.provider === 'openrouter' ? value.serviceTier : undefined), 64) ??
+      this.serviceTier;
     if (value.usage != null) this.usage = value.usage;
   }
 
@@ -66,7 +76,8 @@ export class Observation {
     this.metadata(response);
     const status = response.status;
     if (status === 'cancelled') this.finish('cancelled', undefined, true);
-    else if (status === 'failed' || status === 'incomplete') this.finish('error', response.error, true);
+    else if (status === 'failed' || status === 'incomplete' || (this.provider === 'openrouter' && response.error != null))
+      this.finish('error', response.error, true);
     else this.finish('success', undefined, true);
   }
 
@@ -93,6 +104,7 @@ export class Observation {
       if (chunk.type === 'error') this.finish('error', chunk.error);
     } else {
       this.metadata(chunk);
+      if (this.provider === 'openrouter' && chunk.error != null) this.finish('error', chunk.error, true);
     }
   }
 
@@ -129,13 +141,13 @@ export class Observation {
     const failure = object(reason);
     const code = text(failure.code ?? failure.type, 128);
     const safeCode = code && /^[A-Za-z0-9_.-]+$/.test(code) ? code : undefined;
-    const httpStatus = count(failure.status);
+    const httpStatus = count(failure.status ?? (this.provider === 'openrouter' ? failure.statusCode : undefined));
     const validStatus = httpStatus !== undefined && httpStatus >= 100 && httpStatus <= 599;
     const providerRequestId = this.requestId ?? text(failure.request_id, 256);
     let usage: TokenUsage | null = null;
     if (useUsage) {
       usage = this.endpoint === 'google-generate' || this.endpoint === 'google-embedding'
-        ? this.googleUsage : readUsage(this.endpoint, this.usage);
+        ? this.googleUsage : this.provider === 'openrouter' ? openRouterUsage(this.usage) : readUsage(this.endpoint, this.usage);
     }
     this.record({
       ...this.context,
@@ -143,9 +155,11 @@ export class Observation {
       type: 'llm.request',
       provider: this.provider,
       endpointKind: this.endpoint,
-      model: this.resolvedModel ?? this.requestedModel,
+      model: this.resolvedModel ?? this.requestedModel ?? 'unknown',
       ...(this.requestedModel ? { requestedModel: this.requestedModel } : {}),
       ...(this.resolvedModel ? { resolvedModel: this.resolvedModel } : {}),
+      ...(this.routedProvider ? { routedProvider: this.routedProvider } : {}),
+      ...(this.reportedCostCredits !== undefined ? { reportedCostCredits: this.reportedCostCredits } : {}),
       occurredAt: this.occurredAt,
       durationMs: Math.round(Math.max(0, performance.now() - this.start)),
       status,

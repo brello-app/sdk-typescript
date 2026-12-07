@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { parseApiKey, readNodeEnvironment, type BrelloKeyMode } from './auth/api-key.js';
 import { Transport } from './delivery/transport.js';
 import { wrapClient } from './instrumentation/wrap-client.js';
-import type { BrelloContext, GoogleProvider } from './telemetry/event.js';
+import type { BrelloContext, WrapProvider } from './telemetry/event.js';
 import { safeContext, text } from './telemetry/metadata.js';
 
 const DEFAULT_API_BASE_URL = 'https://api.brello.app/v1';
@@ -32,8 +32,8 @@ export interface BrelloConfig {
 }
 
 export interface BrelloWrapOptions extends BrelloContext {
-  /** Select the backend used by a Google Gen AI client. */
-  provider?: GoogleProvider;
+  /** Select Google Gen AI or OpenRouter instrumentation. */
+  provider?: WrapProvider;
 }
 
 export type BrelloApiKeyErrorCode = 'API_KEY_MISSING' | 'API_KEY_INVALID';
