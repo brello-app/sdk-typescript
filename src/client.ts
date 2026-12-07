@@ -27,12 +27,16 @@ export interface BrelloOptions extends Record<string, unknown> {
 }
 
 export interface BrelloConfig {
+  /** Brello project ingestion key. Defaults to `BRELLO_API_KEY`. */
   apiKey?: string;
   options?: BrelloOptions;
 }
 
 export interface BrelloWrapOptions extends BrelloContext {
-  /** Select Google Gen AI or OpenRouter instrumentation. */
+  /**
+   * Specify `google_ai_studio` or `google_vertex_ai` for Google Gen AI clients.
+   * Use `openrouter` for the official OpenRouter client or an OpenAI client routed to OpenRouter.
+   */
   provider?: WrapProvider;
 }
 
@@ -63,8 +67,12 @@ function warn(message: string): void {
   try { console.warn('[Brello] ' + message); } catch { /* Logging is best-effort. */ }
 }
 
-/** Owns the per-instance delivery queue and the async context for wrapped provider calls. */
+/**
+ * Track usage from your server-side provider clients. Reuse a Brello instance
+ * per project key so its wrapped clients share the event queue and config cache.
+ */
 export class Brello {
+  /** Local key format status. Use SDK activity in Brello to verify event delivery. */
   readonly apiKeyStatus: BrelloApiKeyStatus;
   readonly mode: BrelloKeyMode | null;
   readonly error: BrelloErrorInfo | null;
@@ -122,9 +130,12 @@ export class Brello {
   }
 
   /**
-   * Observe supported provider methods while preserving the original client type.
-   * Multiple clients wrapped by this instance share a delivery queue. Defaults are
-   * shallowly overridden by context from the current async execution.
+   * Wrap an existing provider client and keep using its normal methods.
+   * Usage metadata is queued after calls finish. The event upload runs in the background.
+   * Context supplied via `withContext()` overrides the wrapper defaults.
+   *
+   * A wrapped method can throw {@link BudgetExceededError} before sending a new
+   * provider request when the project has a current budget block.
    */
   wrap<T extends object>(client: T, options: BrelloWrapOptions = {}): T {
     const transport = this.transport;
@@ -137,12 +148,17 @@ export class Brello {
         context.attributes = { serviceName, ...context.attributes };
       }
       return safeContext(context);
-    }, (event) => transport.enqueue(event), provider);
+    }, (event) => transport.enqueue(event), () => transport.beforeProviderCall(), provider);
   }
 
   /**
-   * Apply metadata to calls started inside the callback and its async work.
-   * Nested calls inherit outer fields unless they supply their own value.
+   * Apply metadata to provider calls started in the callback, including after
+   * an `await`. Nested contexts inherit fields from the outer context.
+   *
+   * @example
+   * await brello.withContext({ endUser: { id: userId }, feature: 'chat' }, () =>
+   *   client.chat.completions.create(params),
+   * );
    */
   withContext<T>(context: BrelloContext, callback: () => T): T {
     if (!this.transport) return callback();
@@ -150,9 +166,9 @@ export class Brello {
   }
 
   /**
-   * Wait for eligible buffered events during shutdown or in a background task.
-   * Resolves at the deadline or sooner if delivery is paused beyond it. It does
-   * not confirm that Brello has accepted every event or cancel in-flight work.
+   * Wait up to `timeoutMs` milliseconds for buffered delivery. Call after the
+   * final response or stream completes and before a short-lived process exits.
+   * Use SDK activity in Brello to confirm receipt.
    */
   async flush(timeoutMs = 5_000): Promise<void> {
     if (Number.isFinite(timeoutMs) && timeoutMs > 0)

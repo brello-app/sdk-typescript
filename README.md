@@ -223,6 +223,12 @@ export BRELLO_API_BASE_URL="https://brello-api.example.com/v1"
 
 Include the `/v1` prefix and use HTTPS. For local development, `http://localhost:8000/v1` works.
 
+## Daily budget enforcement
+
+When Brello reports an active daily budget block, a new wrapped provider call raises `BudgetExceededError`. Import it with `import { BudgetExceededError } from '@brello/sdk'`. The error has code `BRELLO_BUDGET_EXCEEDED` and a UTC `expiresAt` timestamp. Requests and streams that have already started can finish.
+
+The SDK checks its cached block locally and refreshes configuration in the background. Calls can proceed while the first refresh is pending or after a block expires. Brello makes the decision from aggregated estimated costs. Actual costs can exceed the daily limit because of in-flight requests, aggregation and refresh delays, or connection outages.
+
 ## Delivery and flushing
 
 Events are batched and sent in the background. Your provider calls never wait on a network request to Brello.
