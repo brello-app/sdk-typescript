@@ -1,6 +1,6 @@
 {
   "name": "@brello/sdk",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "Brello usage tracking for OpenAI and Anthropic TypeScript clients.",
   "license": "MIT",
   "author": "Dan <gyeon@brello.app>",

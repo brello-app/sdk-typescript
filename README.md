@@ -170,8 +170,41 @@ Consume streaming responses with `for await...of`. OpenRouter chat events includ
 ~~~ts
 import OpenAI from 'openai';
 
+const mode = process.env.ANTSEED_MODE ?? 'gateway';
+if (mode !== 'gateway' && mode !== 'local') {
+  throw new Error('Set ANTSEED_MODE to gateway or local.');
+}
+
+const configuredUrl = process.env.ANTSEED_BASE_URL?.trim();
+if (!configuredUrl && mode === 'gateway') {
+  throw new Error('Set ANTSEED_BASE_URL to your Antseed gateway URL.');
+}
+const url = new URL(configuredUrl || 'http://localhost:8377/v1');
+const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+const validEndpoint = mode === 'gateway'
+  ? url.protocol === 'https:'
+  : loopback && ['http:', 'https:'].includes(url.protocol);
+if (!validEndpoint || url.username || url.password || url.search || url.hash ||
+    !/^\/v1\/?$/.test(url.pathname)) {
+  throw new Error('Use an HTTPS gateway URL or a loopback proxy URL ending in /v1.');
+}
+
+if (mode === 'gateway') {
+  const trustedOrigin = process.env.ANTSEED_TRUSTED_GATEWAY_ORIGIN?.trim();
+  if (!trustedOrigin || url.origin !== trustedOrigin) {
+    throw new Error('ANTSEED_BASE_URL must match the trusted Antseed gateway origin.');
+  }
+}
+
+const apiKey = mode === 'local' ? 'antseed' : process.env.ANTSEED_API_KEY?.trim();
+if (!apiKey) throw new Error('Set ANTSEED_API_KEY for your gateway.');
+
 const client = brello.wrap(
-  new OpenAI({ apiKey: process.env.ANTSEED_API_KEY, baseURL: process.env.ANTSEED_BASE_URL }),
+  new OpenAI({
+    apiKey,
+    baseURL: url.href,
+    fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }),
+  }),
   { provider: 'antseed' },
 );
 const response = await client.chat.completions.create({
@@ -180,7 +213,7 @@ const response = await client.chat.completions.create({
 });
 ~~~
 
-Set `ANTSEED_BASE_URL` to your gateway's `/v1` URL, or `http://localhost:8377/v1` for a local buyer proxy. An Anthropic client works the same way with `baseURL` set to the gateway or proxy root.
+Gateway mode requires its HTTPS `/v1` URL and API key. Set `ANTSEED_TRUSTED_GATEWAY_ORIGIN` separately in your deployment configuration to the approved origin, such as `https://gateway.example.com`, with no path or trailing slash. Requests reject redirects. Set `ANTSEED_MODE=local` for a buyer proxy on the same host or in the same container as your app. It defaults to `http://localhost:8377/v1` and uses a placeholder key. For the Anthropic client, use the validated origin as its base URL and apply the same fetch option to reject redirects. For a gateway, pass the key as `authToken`.
 
 - Non-streaming responses carry `x-antseed-estimated-cost-usd`, which is sent as a USD `costEstimate` with source `antseed_response`.
 - Streaming responses carry the serving seller's prices but not the cost, because token counts are not known when headers are sent. Brello sends a USD `costEstimate` with source `antseed_stream`, based on fresh input, cache reads at the seller's cached rate (or the input rate if it sets none), and output. For Chat Completions, add `stream_options: { include_usage: true }`.
