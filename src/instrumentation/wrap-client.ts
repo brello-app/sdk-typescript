@@ -67,7 +67,9 @@ export function wrapClient<T extends object>(client: T, context: Context, record
         resource === 'completions' && completions && typeof completions === 'object'
           ? wrapResource(completions, 'chat', provider ?? 'openai', context, record) : completions);
     }
-    if (provider !== 'openrouter' && value && typeof value === 'object') {
+    if (provider === 'antseed' && value && typeof value === 'object') {
+      if (key === 'responses' || key === 'messages') return wrapResource(value, key, provider, context, record);
+    } else if (provider !== 'openrouter' && value && typeof value === 'object') {
       if (key === 'responses' || key === 'embeddings') return wrapResource(value, key, 'openai', context, record);
       if (key === 'messages') return wrapResource(value, 'messages', 'anthropic', context, record);
     }

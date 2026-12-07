@@ -2,6 +2,10 @@
 
 All notable changes to `@brello/sdk` will be recorded here.
 
+## Unreleased
+
+- Track Antseed requests with `provider: 'antseed'`, using the per-request cost from the response headers, or the serving seller's prices for streamed responses.
+
 ## 0.0.4
 
 - Track OpenRouter Chat Completions through the official OpenRouter SDK or an OpenAI client connected to OpenRouter.

@@ -342,6 +342,104 @@ describe('Brello wrapping', () => {
     assert.doesNotMatch(JSON.stringify(events), /private prompt|private provider text|test-key/);
   });
 
+  it('reads Antseed per-request cost from headers and prices streamed usage at the seller rates', async () => {
+    const { brello, delivered } = setup();
+    const peerId = '0x' + 'a'.repeat(40);
+    const prices = {
+      'x-antseed-peer-id': peerId,
+      'x-antseed-input-usd-per-million': '2',
+      'x-antseed-output-usd-per-million': '8',
+      'x-antseed-cached-input-usd-per-million': '0.5',
+    };
+    const usage = { prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200,
+      prompt_tokens_details: { cached_tokens: 400 } };
+    const completion = { id: 'chatcmpl-1', object: 'chat.completion', created: 1, model: 'kimi-k2.6', choices: [], usage };
+    const chunk = { ...completion, object: 'chat.completion.chunk' };
+    const client = brello.wrap(new OpenAI({
+      apiKey: 'test-key', baseURL: 'https://gateway.example/v1', maxRetries: 0,
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        const { stream, stream_options: options, model } = await request.json();
+        if (model === 'unfunded') return Response.json({ error: { message: 'private provider text' } }, { status: 402 });
+        const headers: Record<string, string> = { ...prices, 'x-antseed-request-id': 'req-' + model };
+        if (model === 'free') headers['x-antseed-free-tier'] = 'covered';
+        if (!stream) return Response.json(new URL(request.url).pathname.endsWith('/responses') ? {
+          id: 'resp_1', object: 'response', model, status: 'completed', output: [],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        } : completion, { headers: { ...headers, 'x-antseed-estimated-cost-usd': '0.000123' } });
+        const last = options?.include_usage ? chunk : { ...chunk, usage: undefined };
+        return new Response(`data: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`, {
+          headers: { ...headers, 'Content-Type': 'text/event-stream' },
+        });
+      },
+    }), { provider: 'antseed' });
+
+    const messages = [{ role: 'user' as const, content: 'private prompt' }];
+    const parsed = await client.chat.completions.create({ model: 'kimi-k2.6', messages });
+    assert.equal(parsed.id, 'chatcmpl-1');
+    for (const model of ['kimi-k2.6', 'free']) {
+      const stream = await client.chat.completions.create({
+        model, messages, stream: true, stream_options: { include_usage: true },
+      });
+      for await (const value of stream) assert.equal(value.id, 'chatcmpl-1');
+    }
+    for await (const value of await client.chat.completions.create({ model: 'no-usage', messages, stream: true }))
+      assert.equal(value.id, 'chatcmpl-1');
+    assert.equal((await client.responses.create({ model: 'responses-model', input: 'private prompt' })).id, 'resp_1');
+    await assert.rejects(client.chat.completions.create({ model: 'unfunded', messages }), { status: 402 });
+    await brello.flush();
+
+    const events = delivered.flat();
+    assert.deepEqual(events.map((event) => event.status), ['success', 'success', 'success', 'success', 'success', 'error']);
+    assert.deepEqual(events.map((event) => event.endpointKind), ['chat', 'chat', 'chat', 'chat', 'responses', 'chat']);
+    for (const event of events) assert.equal(event.provider, 'antseed');
+    for (const event of events.slice(0, 5)) assert.equal(event.routedProvider, peerId);
+    assert.equal(events[0].reportedCostCredits, 0.000123);
+    assert.equal(events[0].providerRequestId, 'req-kimi-k2.6');
+    assert.deepEqual(events[0].usage, { inputTokens: 1000, outputTokens: 200, cacheReadInputTokens: 400 });
+    // (600 fresh x $2 + 400 cached x $0.5 + 200 output x $8) per million tokens
+    assert.ok(Math.abs(Number(events[1].reportedCostCredits) - 0.003) < 1e-12);
+    assert.equal(events[2].reportedCostCredits, 0);
+    assert.equal(events[3].usage, null);
+    assert.equal(events[3].reportedCostCredits, undefined);
+    assert.equal(events[4].reportedCostCredits, 0.000123);
+    assert.equal(events[4].providerRequestId, 'req-responses-model');
+    assert.deepEqual(events[5].error, { httpStatus: 402 });
+    assert.equal(events[5].reportedCostCredits, undefined);
+    assert.doesNotMatch(JSON.stringify(events), /private prompt|private provider text|test-key/);
+  });
+
+  it('prices Antseed Messages usage, including cache reads, and returns the parsed message unchanged', async () => {
+    const { brello, delivered } = setup();
+    const message = {
+      id: 'msg_1', model: 'claude-compatible', type: 'message',
+      usage: { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 50 },
+    };
+    const raw = new Response('raw-body', { headers: {
+      'x-antseed-request-id': 'req-messages',
+      'x-antseed-input-usd-per-million': '3',
+      'x-antseed-output-usd-per-million': '15',
+      'x-antseed-cached-input-usd-per-million': '0.3',
+    } });
+    const client = brello.wrap({ messages: {
+      create(params: { model: string }) {
+        assert.equal(params.model, 'claude-compatible');
+        return new ApiPromise(() => message, raw);
+      },
+    } }, { provider: 'antseed' });
+
+    assert.equal(await client.messages.create({ model: 'claude-compatible' }), message);
+    await brello.flush();
+
+    const [event] = delivered.flat();
+    assert.equal(event.provider, 'antseed');
+    assert.equal(event.endpointKind, 'messages');
+    assert.equal(event.providerRequestId, 'req-messages');
+    assert.deepEqual(event.usage, { inputTokens: 150, outputTokens: 10, cacheReadInputTokens: 50 });
+    // (100 fresh x $3 + 50 cached x $0.3 + 10 output x $15) per million tokens
+    assert.ok(Math.abs(Number(event.reportedCostCredits) - 0.000465) < 1e-12);
+  });
+
   it('distinguishes both Google backends and sends only generation metadata', async () => {
     const { brello, delivered } = setup();
     let contentReads = 0;

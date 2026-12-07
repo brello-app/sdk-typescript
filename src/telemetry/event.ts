@@ -1,5 +1,5 @@
 export type GoogleProvider = 'google_ai_studio' | 'google_vertex_ai';
-export type WrapProvider = GoogleProvider | 'openrouter';
+export type WrapProvider = GoogleProvider | 'openrouter' | 'antseed';
 export type Provider = 'openai' | 'anthropic' | WrapProvider;
 export type EndpointKind = 'responses' | 'chat' | 'embeddings' | 'messages' | 'google-generate' | 'google-embedding';
 export type AttemptKind = 'primary' | 'retry' | 'fallback';

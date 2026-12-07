@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { EndpointKind, EventContext, Provider, Status, TelemetryEvent, TokenUsage } from '../telemetry/event.js';
 import { count, object, text } from '../telemetry/metadata.js';
+import { antseedCost, antseedPricing, type AntseedPricing } from './antseed.js';
 import { googleEmbeddingUsage, googleGenerationUsage, googleModelId, googleServiceTier } from './google-usage.js';
 import { openRouterUsage } from './openrouter.js';
 import { readUsage } from './provider-usage.js';
@@ -25,6 +26,7 @@ export class Observation {
   private usage: unknown;
   private googleUsage: TokenUsage | null = null;
   private serviceTier?: string;
+  private antseed?: AntseedPricing;
 
   constructor(
     readonly endpoint: EndpointKind,
@@ -40,6 +42,11 @@ export class Observation {
   headers(value: unknown): void {
     const response = object(value);
     if (response.headers instanceof Headers) {
+      if (this.provider === 'antseed') {
+        this.antseed = antseedPricing(response.headers);
+        this.routedProvider = this.antseed.peerId ?? this.routedProvider;
+        this.requestId ??= this.antseed.requestId;
+      }
       this.requestId ??= text(response.headers.get(this.endpoint === 'messages' ? 'request-id' : 'x-request-id'), 256);
     }
   }
@@ -149,6 +156,7 @@ export class Observation {
       usage = this.endpoint === 'google-generate' || this.endpoint === 'google-embedding'
         ? this.googleUsage : this.provider === 'openrouter' ? openRouterUsage(this.usage) : readUsage(this.endpoint, this.usage);
     }
+    if (this.antseed) this.reportedCostCredits = antseedCost(this.antseed, usage);
     this.record({
       ...this.context,
       id: randomUUID(),

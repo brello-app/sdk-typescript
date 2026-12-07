@@ -32,7 +32,7 @@ export interface BrelloConfig {
 }
 
 export interface BrelloWrapOptions extends BrelloContext {
-  /** Select Google Gen AI or OpenRouter instrumentation. */
+  /** Select Google Gen AI, OpenRouter or Antseed instrumentation. */
   provider?: WrapProvider;
 }
 
