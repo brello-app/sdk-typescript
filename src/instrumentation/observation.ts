@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { EndpointKind, EventContext, Provider, Status, TelemetryEvent, TokenUsage } from '../telemetry/event.js';
 import { count, object, text } from '../telemetry/metadata.js';
+import { antseedCost, antseedPricing, type AntseedPricing } from './antseed.js';
 import { googleEmbeddingUsage, googleGenerationUsage, googleModelId, googleServiceTier } from './google-usage.js';
 import { openRouterUsage } from './openrouter.js';
 import { readUsage } from './provider-usage.js';
@@ -25,6 +26,8 @@ export class Observation {
   private usage: unknown;
   private googleUsage: TokenUsage | null = null;
   private serviceTier?: string;
+  private antseed?: AntseedPricing;
+  private streamed = false;
 
   constructor(
     readonly endpoint: EndpointKind,
@@ -40,6 +43,11 @@ export class Observation {
   headers(value: unknown): void {
     const response = object(value);
     if (response.headers instanceof Headers) {
+      if (this.provider === 'antseed') {
+        this.antseed = antseedPricing(response.headers);
+        this.routedProvider = this.antseed.peerId ?? this.routedProvider;
+        this.requestId ??= this.antseed.requestId;
+      }
       this.requestId ??= text(response.headers.get(this.endpoint === 'messages' ? 'request-id' : 'x-request-id'), 256);
     }
   }
@@ -79,6 +87,10 @@ export class Observation {
     else if (status === 'failed' || status === 'incomplete' || (this.provider === 'openrouter' && response.error != null))
       this.finish('error', response.error, true);
     else this.finish('success', undefined, true);
+  }
+
+  startStream(): void {
+    this.streamed = true;
   }
 
   chunk(value: unknown): void {
@@ -149,6 +161,7 @@ export class Observation {
       usage = this.endpoint === 'google-generate' || this.endpoint === 'google-embedding'
         ? this.googleUsage : this.provider === 'openrouter' ? openRouterUsage(this.usage) : readUsage(this.endpoint, this.usage);
     }
+    const costEstimate = this.antseed && antseedCost(this.antseed, usage, this.streamed);
     this.record({
       ...this.context,
       id: randomUUID(),
@@ -159,6 +172,7 @@ export class Observation {
       ...(this.requestedModel ? { requestedModel: this.requestedModel } : {}),
       ...(this.resolvedModel ? { resolvedModel: this.resolvedModel } : {}),
       ...(this.routedProvider ? { routedProvider: this.routedProvider } : {}),
+      ...(costEstimate ? { costEstimate } : {}),
       ...(this.reportedCostCredits !== undefined ? { reportedCostCredits: this.reportedCostCredits } : {}),
       occurredAt: this.occurredAt,
       durationMs: Math.round(Math.max(0, performance.now() - this.start)),

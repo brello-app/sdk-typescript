@@ -3,6 +3,27 @@ import type { Observation } from './observation.js';
 import { observe, proxy, type Method } from './proxy.js';
 import { watchResult } from './stream.js';
 
+function awaitPromise(promise: object): Promise<unknown> {
+  return new Promise<unknown>((resolve, reject) => {
+    Reflect.apply(Reflect.get(promise, 'then') as Method, promise, [resolve, reject]);
+  });
+}
+
+/**
+ * Antseed reports price and cost in response headers, which a parsed result does
+ * not carry. withResponse() returns the same parsed data along with the response.
+ */
+function parsedResult(promise: object, observation: Observation): Promise<unknown> {
+  const withResponse = observation.provider === 'antseed' ? Reflect.get(promise, 'withResponse') : undefined;
+  if (typeof withResponse !== 'function') return awaitPromise(promise);
+  return Promise.resolve(Reflect.apply(withResponse as Method, promise, [])).then((envelope) => {
+    const value = object(envelope);
+    if (!('data' in value)) return awaitPromise(promise);
+    observe(() => observation.headers(value.response), undefined);
+    return value.data;
+  });
+}
+
 /**
  * Preserve provider response helpers alongside the usual Promise methods.
  * Wrapping the provider call in an async function would hide those helpers.
@@ -19,9 +40,7 @@ export function watchPromise<T extends object>(promise: T, observation: Observat
     // A call to then() can trigger body parsing. Defer it until the application
     // chooses a parsed path so asResponse() can still return an untouched body.
     if (key === 'then' || key === 'catch' || key === 'finally') {
-      const parsed = () => new Promise<unknown>((resolve, reject) => {
-        Reflect.apply(Reflect.get(promise, 'then') as Method, promise, [resolve, reject]);
-      }).then(fulfilled, rejected);
+      const parsed = () => parsedResult(promise, observation).then(fulfilled, rejected);
       return (...args: unknown[]) => {
         const result = parsed();
         return Reflect.apply(Reflect.get(result, key) as Method, result, args);

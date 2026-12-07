@@ -35,7 +35,8 @@ export interface BrelloConfig {
 export interface BrelloWrapOptions extends BrelloContext {
   /**
    * Specify `google_ai_studio` or `google_vertex_ai` for Google Gen AI clients.
-   * Use `openrouter` for the official OpenRouter client or an OpenAI client routed to OpenRouter.
+   * Use `openrouter` for clients routed to OpenRouter or `antseed` for OpenAI and
+   * Anthropic clients routed to Antseed.
    */
   provider?: WrapProvider;
 }

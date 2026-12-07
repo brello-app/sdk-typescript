@@ -1,5 +1,5 @@
 export type GoogleProvider = 'google_ai_studio' | 'google_vertex_ai';
-export type WrapProvider = GoogleProvider | 'openrouter';
+export type WrapProvider = GoogleProvider | 'openrouter' | 'antseed';
 export type Provider = 'openai' | 'anthropic' | WrapProvider;
 export type EndpointKind = 'responses' | 'chat' | 'embeddings' | 'messages' | 'google-generate' | 'google-embedding';
 /** Use `primary` for the first call, `retry` for a repeat, and `fallback` for an alternate route. */
@@ -30,6 +30,12 @@ export interface TokenUsage {
   cacheCreationInputTokens?: { fiveMinutes?: number; oneHour?: number };
 }
 
+export interface AntseedCostEstimate {
+  currency: 'USD';
+  amount: string;
+  source: 'antseed_response' | 'antseed_stream';
+}
+
 /**
  * Wire format for a single provider invocation. Event IDs survive retries.
  * Keep request bodies, response content, and provider credentials out of it.
@@ -46,6 +52,7 @@ export interface TelemetryEvent {
   resolvedModel?: string;
   routedProvider?: string;
   reportedCostCredits?: number;
+  costEstimate?: AntseedCostEstimate;
   logicalRequestId?: string;
   attemptIndex?: number;
   attemptKind?: AttemptKind;

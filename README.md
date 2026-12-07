@@ -163,6 +163,31 @@ const response = await client.chat.send({
 
 Consume streaming responses with `for await...of`. OpenRouter chat events include any reported model, token counts, generation ID, upstream provider name and credit cost that the client exposes. App-managed retries and fallbacks use the same Brello attempt context as other providers. Tested with `@openrouter/sdk@1.5.185` and `openai@7.71.0`.
 
+## Antseed
+
+[Antseed](https://antseed.com) serves OpenAI- and Anthropic-compatible APIs from a gateway or a local buyer proxy, and each request can be served by a different seller at that seller's price. Pass `provider: 'antseed'` so Brello can track each request using the serving seller’s prices.
+
+~~~ts
+import OpenAI from 'openai';
+
+const client = brello.wrap(
+  new OpenAI({ apiKey: process.env.ANTSEED_API_KEY, baseURL: process.env.ANTSEED_BASE_URL }),
+  { provider: 'antseed' },
+);
+const response = await client.chat.completions.create({
+  model: 'kimi-k2.6',
+  messages,
+});
+~~~
+
+Set `ANTSEED_BASE_URL` to your gateway's `/v1` URL, or `http://localhost:8377/v1` for a local buyer proxy. An Anthropic client works the same way with `baseURL` set to the gateway or proxy root.
+
+- Non-streaming responses carry `x-antseed-estimated-cost-usd`, which is sent as a USD `costEstimate` with source `antseed_response`.
+- Streaming responses carry the serving seller's prices but not the cost, because token counts are not known when headers are sent. Brello sends a USD `costEstimate` with source `antseed_stream`, based on fresh input, cache reads at the seller's cached rate (or the input rate if it sets none), and output. For Chat Completions, add `stream_options: { include_usage: true }`.
+- A request covered by a seller's free allowance is recorded with a cost of 0.
+- `routedProvider` is the ID of the seller that served the request, and `providerRequestId` is the Antseed request ID.
+- Supported methods: `chat.completions.create()` and `responses.create()` on an OpenAI client, and `messages.create()` on an Anthropic client, including `stream: true`. The `.stream()` helpers don't expose response headers, so their events have usage but no cost.
+
 ## What gets sent
 
 | Data | Fields |
@@ -172,7 +197,7 @@ Consume streaming responses with `for await...of`. OpenRouter chat events includ
 | Model identity | `requestedModel` and, when reported by the provider, `resolvedModel`. The existing `model` field uses the response model ID when available and the requested model ID otherwise. |
 | Attempts | Optional `logicalRequestId` and the paired `attemptIndex` and `attemptKind` |
 | Usage | `usage` is `null` when counts are unavailable. Otherwise it includes `inputTokens` and `outputTokens`, plus `cacheReadInputTokens` and `cacheCreationInputTokens.fiveMinutes` or `.oneHour` when available. |
-| Billing and errors | Optional `billing.serviceTier`, `error.code`, and `error.httpStatus` |
+| Billing and errors | Optional `billing.serviceTier`, `reportedCostCredits` (OpenRouter credits), `costEstimate` (Antseed USD and source), `error.code`, and `error.httpStatus` |
 | Application context | Optional `feature`, `attributes` (including `serviceName` if configured), and `endUser`. `endUser` contains `id` and/or `name`, or `idHash`, `algorithm`, and `keyVersion` in hash mode. |
 
 The SDK uses the Brello project ingestion key in the `Authorization` header. It does not collect provider API keys, request or response bodies, or full error objects. `attributes` and `endUser` are gated by the cached project settings. Hash mode omits `endUser` until the SDK has a usable HMAC configuration and an ID to hash.
