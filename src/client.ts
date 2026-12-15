@@ -143,13 +143,15 @@ export class Brello {
     if (!transport) return client;
     const provider = options?.provider;
     const serviceName = text(this.options.serviceName ?? readNodeEnvironment('BRELLO_SERVICE_NAME'), 64);
-    return wrapClient(client, () => {
+    const currentContext = () => {
       const context = { ...options, ...this.context.getStore() };
       if (serviceName && context.attributes !== false) {
         context.attributes = { serviceName, ...context.attributes };
       }
       return safeContext(context);
-    }, (event) => transport.enqueue(event), () => transport.beforeProviderCall(), provider);
+    };
+    return wrapClient(client, currentContext, (event) => transport.enqueue(event),
+      () => transport.beforeProviderCall(currentContext().endUser), provider);
   }
 
   /**

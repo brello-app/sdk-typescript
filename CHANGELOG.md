@@ -2,6 +2,11 @@
 
 All notable changes to `@brello/sdk` will be recorded here.
 
+## 0.0.7
+
+- Enforce project end-user blocks before new wrapped provider calls and report blocked calls to Brello.
+- Expose the `end_user` scope on `BudgetExceededError`. Cached blocks expire if configuration refresh fails.
+
 ## 0.0.6
 
 - Track Antseed requests with per-call USD estimates from response headers or streamed usage.

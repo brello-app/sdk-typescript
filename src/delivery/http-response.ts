@@ -11,7 +11,7 @@ export function cancelBody(body: { cancel(): Promise<void> } | null): void {
  * carry partial UTF-8 characters across chunks. Always release the reader,
  * including on an oversized response, aborted request, or invalid JSON.
  */
-export async function readJson(response: Response): Promise<unknown> {
+export async function readJson(response: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<unknown> {
   if (!response.body) return undefined;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -22,7 +22,7 @@ export async function readJson(response: Response): Promise<unknown> {
       const chunk = await reader.read();
       if (chunk.done) return JSON.parse(json + decoder.decode());
       size += chunk.value.byteLength;
-      if (size > MAX_RESPONSE_BYTES) return undefined;
+      if (size > maxBytes) return undefined;
       json += decoder.decode(chunk.value, { stream: true });
     }
   } finally {

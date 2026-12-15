@@ -134,7 +134,7 @@ it('bounds configuration JSON and keeps sending events when its body is too larg
   let sent = false;
   const sdk = transport(async (_input, init) => {
     if (init?.method === 'GET') return new Response(new ReadableStream({
-      start(stream) { stream.enqueue(new Uint8Array(64_001)); },
+      start(stream) { stream.enqueue(new Uint8Array(2_000_001)); },
       cancel() { cancelled = true; },
     }));
     sent = true;

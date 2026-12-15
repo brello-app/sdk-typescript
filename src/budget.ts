@@ -11,8 +11,8 @@ const DAY_MS = 86_400_000;
 export class BudgetExceededError extends Error {
   readonly code = 'BRELLO_BUDGET_EXCEEDED';
 
-  constructor(readonly expiresAt: string) {
-    super('The Brello project daily budget has been exceeded.');
+  constructor(readonly expiresAt: string, readonly scope: 'project' | 'end_user' = 'project') {
+    super(scope === 'end_user' ? 'Brello has temporarily restricted this end user.' : 'The Brello project daily budget has been exceeded.');
     this.name = 'BudgetExceededError';
   }
 }

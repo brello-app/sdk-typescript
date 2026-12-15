@@ -1,7 +1,7 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { BudgetExceededError, readBudget, type BudgetBlock } from '../budget.js';
 import manifest from '../../package.json' with { type: 'json' };
-import type { TelemetryEvent } from '../telemetry/event.js';
+import type { EventContext, TelemetryEvent } from '../telemetry/event.js';
 import { object } from '../telemetry/metadata.js';
 import { cancelBody, readJson } from './http-response.js';
 
@@ -78,6 +78,10 @@ export class Transport {
   private configActiveUntil = 0;
   private budgetSupported = false;
   private budgetBlock?: BudgetBlock;
+  private userBlocks = new Map<string, BudgetBlock & { blockId: string }>();
+  private readonly observedBlocks = new Map<string, number>();
+  private controlReceipt?: string;
+  private controlIdentity?: Collection;
   private collection?: Collection;
   private lastDropLogAt = -Infinity;
   private readonly dropped = { buffer_full: 0, expired: 0, attempts_exhausted: 0 };
@@ -85,12 +89,31 @@ export class Transport {
   constructor(private readonly options: TransportOptions) {}
 
   /** Kick off configuration in the background before inspecting the cached decision. */
-  beforeProviderCall(): void {
+  beforeProviderCall(user?: EventContext['endUser']): void {
     this.configActiveUntil = performance.now() + CONFIG_ACTIVE_MS;
     void this.refreshCollection();
     this.scheduleConfig();
     const block = this.budgetBlock;
     if (block && performance.now() < block.deadline) throw new BudgetExceededError(block.expiresAt);
+    if (!user || !this.controlIdentity?.endUserIdEnabled || !this.userBlocks.size) return;
+    let kind = user.id ? 'id' : 'name';
+    let value = user.id ?? user.name;
+    if (this.options.hashEndUserId) {
+      const { secret, domain } = this.controlIdentity;
+      if (!user.id || !secret || !domain) return;
+      kind = 'hash';
+      value = createHmac('sha256', Buffer.from(secret, 'base64url'))
+        .update(domain + '\0' + user.id, 'utf8').digest('hex');
+    }
+    if (!value) return;
+    const token = createHmac('sha256', this.options.key)
+      .update('brello:user-control:v1\0' + kind + '\0' + '1' + '\0' + value, 'utf8').digest('hex');
+    const userBlock = this.userBlocks.get(token);
+    if (userBlock && performance.now() < userBlock.deadline) {
+      const count = this.observedBlocks.get(userBlock.blockId) ?? 0;
+      this.observedBlocks.set(userBlock.blockId, Math.min(1_000_000, count + 1));
+      throw new BudgetExceededError(userBlock.expiresAt, 'end_user');
+    }
   }
 
   private scheduleConfig(): void {
@@ -261,6 +284,11 @@ export class Transport {
     const defaultInterval = this.budgetSupported ? BUDGET_INTERVAL_MS : CONFIG_INTERVAL_MS;
     this.nextConfigAt = Date.now() + defaultInterval;
     try {
+      if (!this.controlReceipt && this.observedBlocks.size) {
+        const entries = [...this.observedBlocks].slice(0, 16).map(([blockId, count]) => ({ blockId, count }));
+        for (const { blockId } of entries) this.observedBlocks.delete(blockId);
+        this.controlReceipt = JSON.stringify({ id: randomUUID(), entries });
+      }
       const response = await this.request('config');
       if (!response.ok) {
         cancelBody(response.body);
@@ -271,14 +299,26 @@ export class Transport {
         }
         return;
       }
-      const envelope = object(await readJson(response));
+      this.controlReceipt = undefined;
+      const envelope = object(await readJson(response, 2_000_000));
       if (!envelope.data || typeof envelope.data !== 'object' || Array.isArray(envelope.data)) return;
       const data = object(envelope.data);
       const budget = readBudget(data, started);
       if (budget !== undefined) {
         this.budgetBlock = budget ?? undefined;
-        this.budgetSupported = Object.hasOwn(data, 'budget');
+        this.budgetSupported = Object.hasOwn(data, 'budget') || Array.isArray(data.userRestrictions);
       }
+      const serverTime = typeof data.serverTime === 'string' ? Date.parse(data.serverTime) : NaN;
+      const restrictions = new Map<string, BudgetBlock & { blockId: string }>();
+      if (Number.isFinite(serverTime) && Array.isArray(data.userRestrictions)) {
+        for (const item of data.userRestrictions) {
+          const { token, expiresAt, blockId } = object(item);
+          if (typeof blockId !== 'string' || typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token) || typeof expiresAt !== 'string') continue;
+          const ttl = Date.parse(expiresAt) - serverTime;
+          if (ttl > 0 && ttl <= 90_000) restrictions.set(token, { blockId, expiresAt, deadline: started + ttl });
+        }
+      }
+      this.userBlocks = restrictions;
       const collection = object(data.collection);
       const identity = object(object(data.identity).endUser);
       this.collection = {
@@ -290,6 +330,7 @@ export class Transport {
           /^[A-Za-z0-9_-]{43}$/.test(identity.secret) && typeof identity.domain === 'string'
           ? { secret: identity.secret, domain: identity.domain } : {}),
       };
+      this.controlIdentity = this.collection;
       const interval = data.refreshAfterSeconds;
       const delay = typeof interval === 'number' && Number.isFinite(interval) && interval >= 0 && interval <= 86_400
         ? Math.max(1, interval) * 1_000 : this.budgetSupported ? BUDGET_INTERVAL_MS : CONFIG_INTERVAL_MS;
@@ -403,6 +444,10 @@ export class Transport {
       method: body === undefined ? 'GET' : 'POST',
       headers: {
         Authorization: 'Bearer ' + this.options.key,
+        ...(path === 'config' ? {
+          'X-Brello-User-Controls': '1',
+          ...(this.controlReceipt && { 'X-Brello-Control-Receipt': this.controlReceipt }),
+        } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body,
@@ -414,6 +459,7 @@ export class Transport {
 
   private disable(): void {
     this.disabled = true;
+    this.userBlocks.clear();
     clearTimeout(this.configTimer);
     this.configTimer = undefined;
     this.bufferedBytes -= this.pending.reduce((total, entry) => total + entry.bytes, 0);
