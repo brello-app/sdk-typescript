@@ -24,6 +24,7 @@ export class Observation {
   private resolvedModel?: string;
   private requestId?: string;
   private usage: unknown;
+  private normalizedUsage?: TokenUsage | null;
   private googleUsage: TokenUsage | null = null;
   private serviceTier?: string;
   private antseed?: AntseedPricing;
@@ -54,6 +55,17 @@ export class Observation {
 
   responseId(value: unknown): void {
     this.requestId ??= text(value, 256);
+  }
+
+  modelResponse(modelId: unknown, requestId: unknown): void {
+    const model = text(modelId, 256);
+    if (model) this.resolvedModel = this.endpoint === 'google-generate' ? googleModelId(model) : model;
+    this.responseId(requestId);
+  }
+
+  normalizedResult(status: Status, usage: TokenUsage | null): void {
+    this.normalizedUsage = usage;
+    this.finish(status, undefined, true);
   }
 
   private metadata(value: Record<string, unknown>): void {
@@ -156,8 +168,8 @@ export class Observation {
     const httpStatus = count(failure.status ?? (this.provider === 'openrouter' ? failure.statusCode : undefined));
     const validStatus = httpStatus !== undefined && httpStatus >= 100 && httpStatus <= 599;
     const providerRequestId = this.requestId ?? text(failure.request_id, 256);
-    let usage: TokenUsage | null = null;
-    if (useUsage) {
+    let usage: TokenUsage | null = useUsage ? this.normalizedUsage ?? null : null;
+    if (useUsage && this.normalizedUsage === undefined) {
       usage = this.endpoint === 'google-generate' || this.endpoint === 'google-embedding'
         ? this.googleUsage : this.provider === 'openrouter' ? openRouterUsage(this.usage) : readUsage(this.endpoint, this.usage);
     }

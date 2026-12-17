@@ -27,6 +27,7 @@ export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
   cacheReadInputTokens?: number;
+  reasoningTokens?: number;
   cacheCreationInputTokens?: { fiveMinutes?: number; oneHour?: number };
 }
 

@@ -1,3 +1,5 @@
+import type { LanguageModelV3Middleware } from '@ai-sdk/provider';
+import { createAiSdkMiddleware } from './instrumentation/ai-sdk.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { parseApiKey, readNodeEnvironment, type BrelloKeyMode } from './auth/api-key.js';
 import { Transport } from './delivery/transport.js';
@@ -142,16 +144,28 @@ export class Brello {
     const transport = this.transport;
     if (!transport) return client;
     const provider = options?.provider;
+    const currentContext = this.contextReader(options);
+    return wrapClient(client, currentContext, (event) => transport.enqueue(event),
+      () => transport.beforeProviderCall(currentContext().endUser), provider);
+  }
+
+  /** Track Vercel AI SDK 6 text models with wrapLanguageModel. */
+  aiSdkMiddleware(defaults: BrelloContext = {}): LanguageModelV3Middleware {
+    const transport = this.transport;
+    if (!transport) return { specificationVersion: 'v3' };
+    return createAiSdkMiddleware(this.contextReader(defaults),
+      (event) => transport.enqueue(event), (user) => transport.beforeProviderCall(user));
+  }
+
+  private contextReader(defaults: BrelloContext) {
     const serviceName = text(this.options.serviceName ?? readNodeEnvironment('BRELLO_SERVICE_NAME'), 64);
-    const currentContext = () => {
-      const context = { ...options, ...this.context.getStore() };
+    return () => {
+      const context = { ...defaults, ...this.context.getStore() };
       if (serviceName && context.attributes !== false) {
         context.attributes = { serviceName, ...context.attributes };
       }
       return safeContext(context);
     };
-    return wrapClient(client, currentContext, (event) => transport.enqueue(event),
-      () => transport.beforeProviderCall(currentContext().endUser), provider);
   }
 
   /**

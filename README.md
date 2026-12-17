@@ -22,6 +22,38 @@ Wrap your OpenAI, Anthropic, or Google Gen AI client once to track AI API usage 
 - A Brello project ingestion key
 - The provider SDK in your project, such as `openai`, `@anthropic-ai/sdk`, or `@google/genai`. Follow that SDK's Node.js requirements as well.
 
+## Vercel AI SDK
+
+For AI SDK 6 on the server, pass Brello middleware to `wrapLanguageModel`:
+
+```ts
+import { openai } from '@ai-sdk/openai';
+import { generateText, wrapLanguageModel } from 'ai';
+import { Brello } from '@brello/sdk';
+
+const brello = new Brello();
+const model = wrapLanguageModel({
+  model: openai('gpt-5'),
+  middleware: brello.aiSdkMiddleware(),
+});
+
+const result = await brello.withContext(
+  { endUser: { id: userId }, feature: 'summarize' },
+  () => generateText({ model, prompt }),
+);
+```
+
+Use the same model with `streamText`. Direct OpenAI Chat Completions and
+Responses, Anthropic Messages, and Gemini AI Studio text models are supported.
+Each model call is tracked separately, including tool-loop steps and retries
+that invoke the middleware again. Retries inside provider adapters may be
+invisible. Gateway and other provider IDs pass through the middleware.
+
+Brello records usage metadata and checks cached project and user blocks before
+supported calls. Prompt and response content stays in your application.
+Apply Brello instrumentation once per call. Flush after consuming the stream
+when your process might exit before background delivery finishes.
+
 ## Install
 
 ```bash

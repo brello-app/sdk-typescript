@@ -2,6 +2,11 @@
 
 All notable changes to `@brello/sdk` will be recorded here.
 
+## 0.0.8
+
+- Add Vercel AI SDK 6 middleware for OpenAI, Anthropic, and Gemini AI Studio text generation and streaming.
+- Apply project and end-user blocks before supported model calls and track provider usage without prompt or response content.
+
 ## 0.0.7
 
 - Enforce project end-user blocks before new wrapped provider calls and report blocked calls to Brello.
